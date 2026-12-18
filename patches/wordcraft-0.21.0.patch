@@ -1,0 +1,526 @@
+diff --git i/crates/render/src/lib.rs w/crates/render/src/lib.rs
+index 88004eb..fcd4379 100644
+--- i/crates/render/src/lib.rs
++++ w/crates/render/src/lib.rs
+@@ -190,6 +190,17 @@ pub struct RenderOptions {
+     /// Read Mode's Page Color: paper drawn instead of the document's page color and page
+     /// picture. `None` shows the document's page background. Screen only.
+     pub read_paper: Option<Rgb>,
++    /// Omarchy theme page palette (screen only).
++    pub theme_page: Option<ThemePage>,
++}
++
++/// Screen-only theme colors for a themed document page (never saved, exported, or printed).
++#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
++pub struct ThemePage {
++    pub bg: Rgb,
++    pub fg: Rgb,
++    pub accent: Rgb,
++    pub dark: bool,
+ }
+ 
+ /// The order of a screen's red, green and blue stripes, left to right, within each pixel.
+@@ -212,36 +223,83 @@ pub const DARK_PAPER: u8 = 0x33;
+ /// Read Mode's Sepia paper: Word's RGB (112, 66, 20) at 80% transparency over white.
+ pub const SEPIA_PAPER: Rgb = Rgb(0xE2, 0xD9, 0xD0);
+ 
++/// Built-in WordCraft default heading colour (wordcraft_doc::styles::HEADING_BLUE).
++const DEFAULT_HEADING_BLUE: Rgb = Rgb(0x0F, 0x47, 0x61);
++
++fn mix_rgb(a: Rgb, b: Rgb, t: f32) -> Rgb {
++    let t = t.clamp(0.0, 1.0);
++    let lerp = |x: u8, y: u8| ((x as f32) * (1.0 - t) + (y as f32) * t).round().clamp(0.0, 255.0) as u8;
++    Rgb(lerp(a.0, b.0), lerp(a.1, b.1), lerp(a.2, b.2))
++}
++
++/// Adjusts fg toward white or black (whichever contrasts more with bg) until WCAG contrast >= min_ratio.
++fn ensure_contrast_rgb(fg: Rgb, bg: Rgb, min_ratio: f32) -> Rgb {
++    if contrast(fg, bg) >= min_ratio {
++        return fg;
++    }
++    let target = if contrast(Rgb::WHITE, bg) >= contrast(Rgb::BLACK, bg) { Rgb::WHITE } else { Rgb::BLACK };
++    let (mut lo, mut hi) = (0.0_f32, 1.0_f32);
++    let mut best = target;
++    for _ in 0..10 {
++        let mid = 0.5 * (lo + hi);
++        let cand = mix_rgb(fg, target, mid);
++        if contrast(cand, bg) >= min_ratio {
++            best = cand;
++            hi = mid;
++        } else {
++            lo = mid;
++        }
++    }
++    best
++}
++
+ impl RenderOptions {
+-    /// The on-screen color of the paper under `doc`'s pages: [`RenderOptions::read_paper`],
+-    /// else the document's page color, else [`RenderOptions::paper`].
+     pub fn paper_of(&self, doc: &Document) -> Rgb {
++        if let Some(tp) = self.theme_page {
++            return match self.read_paper.or(doc.settings.page_color) {
++                None | Some(Rgb::WHITE) => tp.bg,
++                Some(c) => c,
++            };
++        }
+         self.ink(self.read_paper.or(doc.settings.page_color).unwrap_or(self.paper))
+     }
+ 
+-    /// The on-screen color of paper with no page color: [`RenderOptions::read_paper`], else
+-    /// [`RenderOptions::paper`]. White Read Mode paper on a dark page is the dark paper grey.
+     pub fn blank_paper(&self) -> Rgb {
++        if let Some(tp) = self.theme_page {
++            return match self.read_paper {
++                None | Some(Rgb::WHITE) => tp.bg,
++                Some(c) => c,
++            };
++        }
+         self.ink(self.read_paper.unwrap_or(self.paper))
+     }
+ 
+-    /// The on-screen colour for a document colour (see [`RenderOptions::dark`]).
+     pub fn ink(&self, c: Rgb) -> Rgb {
++        if let Some(tp) = self.theme_page {
++            if c == Rgb::WHITE {
++                return tp.bg;
++            }
++            if c == Rgb::BLACK {
++                return ensure_contrast_rgb(tp.fg, tp.bg, 4.5);
++            }
++            if c == DEFAULT_HEADING_BLUE {
++                return ensure_contrast_rgb(tp.accent, tp.bg, 4.5);
++            }
++            return ensure_contrast_rgb(c, tp.bg, 4.5);
++        }
+         if !self.dark {
+             return c;
+         }
+-        // Invert, then lift the blacks to the paper grey so the page isn't a black hole.
+         let Rgb(r, g, b) = invert_lightness(c);
+         let p = self.dark_paper as u32;
+         let lift = |v: u8| (p + v as u32 * (255 - p) / 255).min(255) as u8;
+         Rgb(lift(r), lift(g), lift(b))
+     }
+ 
+-    /// The on-screen colour for a text background (highlight, character shading). A dark page
+-    /// dims it toward black, keeping its hue, instead of inverting it: inverting leaves bright
+-    /// hues such as yellow bright, so the white text on them can't be read (#1252). Every
+-    /// colour lands dark enough for white text (WCAG contrast ≥ 4.5); yellow turns a dim olive.
+     pub fn ink_bg(&self, c: Rgb) -> Rgb {
++        if let Some(tp) = self.theme_page {
++            return if tp.dark { mix_rgb(tp.bg, c, 0.35) } else { c };
++        }
+         if !self.dark {
+             return c;
+         }
+@@ -249,13 +307,13 @@ impl RenderOptions {
+         Rgb(f(c.0), f(c.1), f(c.2))
+     }
+ 
+-    /// The on-screen colour for text (or its underline) drawn on the text background `bg`, if
+-    /// any. A dark page dims those backgrounds ([`RenderOptions::ink_bg`]), so the text takes the
+-    /// lighter of its colour and its inverted colour (black, explicit or Automatic, turns white;
+-    /// Automatic white on a dark highlight stays white), and white if that still falls short of
+-    /// 4.5:1 against the dimmed background (pure blue or red on a dim olive). White always
+-    /// reaches it: no dimmed background is lighter than #4A4A4A.
+     pub fn ink_text(&self, c: Rgb, bg: Option<Rgb>) -> Rgb {
++        if let Some(tp) = self.theme_page {
++            let inked = self.ink(c);
++            let Some(bg) = bg else { return inked };
++            let eff_bg = self.ink_bg(bg);
++            return ensure_contrast_rgb(inked, eff_bg, 4.5);
++        }
+         let inked = self.ink(c);
+         let Some(bg) = bg.filter(|_| self.dark) else { return inked };
+         let lighter = if c.luma() > inked.luma() { c } else { inked };
+@@ -304,6 +362,7 @@ impl Default for RenderOptions {
+             dark: false,
+             dark_paper: DARK_PAPER,
+             read_paper: None,
++            theme_page: None,
+         }
+     }
+ }
+diff --git i/crates/ui-egui/src/app.rs w/crates/ui-egui/src/app.rs
+index 498beb9..3a110d2 100644
+--- i/crates/ui-egui/src/app.rs
++++ w/crates/ui-egui/src/app.rs
+@@ -221,13 +221,30 @@ impl WordApp {
+         let point = self.ui.touchpad_scroll_speed.touchpad_factor();
+         #[cfg(target_arch = "wasm32")]
+         let point = self.ui.scroll_speed.wheel_factor();
++        let omarchy = crate::omarchy_theme::current();
++        let mode = match (self.ui.theme, omarchy) {
++            (theme::Appearance::System, Some(p)) => {
++                if p.mode_dark { craft::theme::ModeChoice::Dark } else { craft::theme::ModeChoice::Light }
++            }
++            _ => self.ui.theme.mode(),
++        };
+         let mut env = RootEnv::new()
+             .scale(self.ui.interface_size.scale(self.native_scale, self.auto_scale_limit))
+             .direction(direction)
+-            .mode(self.ui.theme.mode())
++            .mode(mode)
+             .wheel_speed(WheelSpeed::new(line, point))
+             .alt_code_pages(AltCodePages::new(ansi, oem))
+             .set(ComponentSet::Productivity);
++        if let Some(p) = omarchy {
++            let apply_omarchy = match self.ui.theme {
++                theme::Appearance::System => true,
++                theme::Appearance::Dark => p.mode_dark,
++                theme::Appearance::Light => !p.mode_dark,
++            };
++            if apply_omarchy {
++                env = env.library_theme(theme::omarchy_theme_def(p, crate::omarchy_theme::revision()));
++            }
++        }
+         env.motion = self.ui.animations.motion_drawn(self.software_drawing);
+         env.sizes = std::sync::Arc::clone(&APP_SIZES);
+         env
+@@ -350,6 +367,8 @@ impl WordApp {
+ 
+     /// [`WordApp::logic`] inside the frame's roots, if any.
+     fn frame_logic(&mut self, ctx: &egui::Context) {
++        let omarchy_ctx = ctx.clone();
++        crate::omarchy_theme::start_watcher(move || omarchy_ctx.request_repaint());
+         let lang = i18n::Lang::from_pref(&self.ui.language);
+         if self.ctx.is_none() {
+             theme::set_dark_text_curve(ctx);
+diff --git i/crates/ui-egui/src/app/prefs.rs w/crates/ui-egui/src/app/prefs.rs
+index e7a696a..3c75195 100644
+--- i/crates/ui-egui/src/app/prefs.rs
++++ w/crates/ui-egui/src/app/prefs.rs
+@@ -17,6 +17,9 @@ impl WordApp {
+         ui.read_aloud_rate = self.session.read_aloud.rate();
+         ui.read_aloud_skip_citations = self.session.read_aloud.skip_citations;
+         ui.dark_page = self.session.view.dark_mode;
++        if crate::omarchy_theme::current().is_some() {
++            ui.themed_page = Some(self.session.view.dark_mode);
++        }
+         ui.numerals = self.session.view.numeral;
+         ui.nav_pane = self.session.view.nav_pane;
+         ui.styles_pane_dock = self.session.view.styles_pane_dock;
+@@ -78,7 +81,11 @@ impl WordApp {
+         }
+         self.session.read_aloud.set_rate(self.ui.read_aloud_rate);
+         self.session.read_aloud.skip_citations = self.ui.read_aloud_skip_citations;
+-        self.session.view.dark_mode = self.ui.dark_page;
++        self.session.view.dark_mode = if crate::omarchy_theme::current().is_some() {
++            self.ui.themed_page.unwrap_or(true)
++        } else {
++            self.ui.dark_page
++        };
+         self.session.view.numeral = self.ui.numerals;
+         self.session.view.nav_pane = self.ui.nav_pane;
+         self.session.view.styles_pane_dock = self.ui.styles_pane_dock;
+diff --git i/crates/ui-egui/src/canvas.rs w/crates/ui-egui/src/canvas.rs
+index 35d3e1b..92087cf 100644
+--- i/crates/ui-egui/src/canvas.rs
++++ w/crates/ui-egui/src/canvas.rs
+@@ -66,7 +66,7 @@ pub(crate) use links::follow_link;
+ use links::{field_link, is_followable_link, is_generated_bookmark_link};
+ pub use navigation::page_to_screen;
+ use navigation::viewed_page;
+-pub(crate) use pages::{PageKeys, dark_page, page_doc, page_screen_scale, preview_sel, screen_render_options, thumbnail_render_options};
++pub(crate) use pages::{PageKeys, dark_page, omarchy_theme_page, page_doc, page_screen_scale, preview_sel, screen_render_options, thumbnail_render_options};
+ use pages::{page_render_options, shown_layout};
+ use reading::{reading_anchor_page, reading_page_start, web_layout_width};
+ use story::dims_body;
+diff --git i/crates/ui-egui/src/canvas/pages.rs w/crates/ui-egui/src/canvas/pages.rs
+index 7d270b1..92e6243 100644
+--- i/crates/ui-egui/src/canvas/pages.rs
++++ w/crates/ui-egui/src/canvas/pages.rs
+@@ -26,7 +26,7 @@ pub(super) fn view_key(app: &WordApp, dim_body: bool, hidden: Option<&Pos>) -> u
+     // for one drawn under these.
+     (crate::screen_text::current().key(), app.session.prefs.text_smoothing).hash(&mut h);
+     let v = &app.session.view;
+-    (v.marks, app.session.prefs.marks, v.show_markup, v.dark_mode, wordcraft_render::DARK_PAPER, v.hide_ink, v.draw.replay).hash(&mut h);
++    (v.marks, app.session.prefs.marks, v.show_markup, v.dark_mode, wordcraft_render::DARK_PAPER, crate::omarchy_theme::revision(), v.hide_ink, v.draw.replay).hash(&mut h);
+     (v.read_mode, v.read_page_color, app.session.prefs.paper_color).hash(&mut h);
+     app.session.prefs.markup.hash(&mut h);
+     dim_body.hash(&mut h);
+@@ -197,6 +197,7 @@ pub(super) fn page_render_options(app: &WordApp, dim_body: bool) -> wordcraft_re
+     opts.display.revisions = app.session.prefs.markup.clone();
+     opts.dark = dark_page(app);
+     opts.dark_paper = wordcraft_render::DARK_PAPER;
++    opts.theme_page = if opts.dark { omarchy_theme_page() } else { None };
+     // A screen tint (View › Paper color) paints the page, unless the page is drawn dark.
+     if !opts.dark {
+         opts.paper = app.session.prefs.paper_color.color();
+@@ -306,6 +307,18 @@ pub(super) fn picture_pixels(page: egui::Rect, region: Option<egui::Rect>, ppp:
+ /// Baselines sit on whole device pixels (hinting does that; unhinted text is moved there). These are fixed per
+ /// platform: such rasters are cached without the system's text settings in their keys, so they must not follow
+ /// them. Pages do ([`page_render_options`]).
++/// Current Omarchy theme palette mapped to a screen-only wordcraft_render::ThemePage.
++pub(crate) fn omarchy_theme_page() -> Option<wordcraft_render::ThemePage> {
++    let p = crate::omarchy_theme::current()?;
++    let to_rgb = |c: egui::Color32| wordcraft_doc::Rgb(c.r(), c.g(), c.b());
++    Some(wordcraft_render::ThemePage {
++        bg: to_rgb(p.background),
++        fg: to_rgb(p.foreground),
++        accent: to_rgb(p.accent),
++        dark: p.mode_dark,
++    })
++}
++
+ pub(crate) fn screen_render_options() -> wordcraft_render::RenderOptions {
+     let mut opts = wordcraft_render::RenderOptions { baseline_snap: true, ..Default::default() };
+     crate::screen_text::ScreenText::PLATFORM.apply(&mut opts);
+diff --git i/crates/ui-egui/src/lib.rs w/crates/ui-egui/src/lib.rs
+index 856fcab..a2ec496 100644
+--- i/crates/ui-egui/src/lib.rs
++++ w/crates/ui-egui/src/lib.rs
+@@ -53,6 +53,7 @@ pub(crate) mod language_packs;
+ mod local_time;
+ pub mod md_source;
+ pub mod mini_toolbar;
++pub mod omarchy_theme;
+ pub mod objects;
+ pub mod options;
+ /// The window identity of the channel this build runs as (stable or Nightly).
+diff --git i/crates/ui-egui/src/objects.rs w/crates/ui-egui/src/objects.rs
+index 7a5e200..e36eeb8 100644
+--- i/crates/ui-egui/src/objects.rs
++++ w/crates/ui-egui/src/objects.rs
+@@ -1036,6 +1036,7 @@ fn preview(app: &WordApp, layout: &DocLayout, o: &ObjectHit, scale: f32, body: &
+     let page = layout.pages.get(o.page)?;
+     let mut opts = crate::canvas::screen_render_options();
+     opts.dark = crate::canvas::dark_page(app);
++    opts.theme_page = if opts.dark { crate::canvas::omarchy_theme_page() } else { None };
+     let items = wordcraft_layout::display::object_display(&app.session.doc, page, obj, o.rect, o.text_box, &opts.display);
+     let b = preview_bounds(o);
+     let max_side = app.ctx.as_ref().map_or(2048, |c| c.input(|i| i.max_texture_side));
+diff --git i/crates/ui-egui/src/prefs.rs w/crates/ui-egui/src/prefs.rs
+index 1a384a5..c3930b2 100644
+--- i/crates/ui-egui/src/prefs.rs
++++ w/crates/ui-egui/src/prefs.rs
+@@ -110,6 +110,9 @@ pub struct Prefs {
+     /// View › Switch Modes: show pages dark (white text on black), kept between runs. Only the
+     /// pages: the interface follows [`Prefs::theme`] (#312).
+     pub dark_page: bool,
++    /// Omarchy themed page toggle (None = default on when Omarchy theme is active).
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub themed_page: Option<bool>,
+     /// File › Options › Advanced › Numerals: which digits numbers are shown with, kept between
+     /// runs (#8812). The session owns it while running (see [`crate::WordApp::prefs`]). A saved
+     /// value that is not a mode reads as the default.
+@@ -216,6 +219,7 @@ impl Default for Prefs {
+             read_aloud_skip_citations: true,
+             keytips_enabled: true,
+             dark_page: false,
++            themed_page: None,
+             numerals: wordcraft_layout::NumeralMode::default(),
+             check_spelling: true,
+             caret_animation: true,
+diff --git i/crates/ui-egui/src/previews.rs w/crates/ui-egui/src/previews.rs
+index 85f75de..bb09d19 100644
+--- i/crates/ui-egui/src/previews.rs
++++ w/crates/ui-egui/src/previews.rs
+@@ -423,6 +423,7 @@ pub(crate) fn snippet_blocks(base: &Document, blocks: Vec<Block>, options: Snipp
+         opts.paper = p;
+     }
+     opts.dark = dark;
++    opts.theme_page = if dark { crate::canvas::omarchy_theme_page() } else { None };
+     let img = wordcraft_render::render_area(&d, page, wordcraft_geom::Rect::new(0.0, 0.0, w + 2.0 * margin, h + margin), ppp, &opts);
+     let px = img.to_straight();
+     Some(ColorImage::from_rgba_unmultiplied([img.width as usize, img.height as usize], &px))
+diff --git i/crates/ui-egui/src/ribbon/view.rs w/crates/ui-egui/src/ribbon/view.rs
+index 0b8808e..55abec2 100644
+--- i/crates/ui-egui/src/ribbon/view.rs
++++ w/crates/ui-egui/src/ribbon/view.rs
+@@ -121,6 +121,7 @@ pub(super) fn view(row: &mut RibbonRow<'_>, app: &mut WordApp) {
+             .label(tl!("Switch\nModes").to_string())
+             .icon(IconId::new("darkMode"))
+             .arrangement(Arrangement::Stacked)
++            .selected(v.dark_mode)
+             .show(ui);
+         let face = Button::new(tl!("Interface\nTheme").to_string()).icon(IconId::new("interfaceTheme")).arrangement(Arrangement::Stacked);
+         menu_button(ui, face, tl!("Interface Theme").to_string(), None, |ui, _| {
+diff --git i/crates/ui-egui/src/theme.rs w/crates/ui-egui/src/theme.rs
+index 89e85b0..ed283f2 100644
+--- i/crates/ui-egui/src/theme.rs
++++ w/crates/ui-egui/src/theme.rs
+@@ -261,6 +261,109 @@ impl From<Animations> for String {
+ }
+ 
+ // owed by ribbon batch 2 (S-L348): the base items, until their readers port. Local items above shadow them.
++pub fn omarchy_theme_def(p: crate::omarchy_theme::OmarchyPalette, rev: u64) -> std::sync::Arc<craft::theme::ThemeDef> {
++    use crate::omarchy_theme::{ensure_contrast, mix, on_color, with_alpha};
++    use craft::theme::{ColorToken, ContrastIntent, ModePins, ModeSeeds, Pins, Rgba, Seeds, Status, ThemeDef, ThemeId, Variants};
++    use egui::Color32;
++    use std::collections::BTreeMap;
++
++    let to_rgba = |c: Color32| Rgba([c.r(), c.g(), c.b(), c.a()]);
++    let dark = p.mode_dark;
++    let bg = p.background;
++    let fg = p.foreground;
++    let accent = p.accent;
++
++    let (surface_bg, surface_panel, surface_canvas, surface_sunken, hover, pressed, border, ctrl_edge) = if dark {
++        (
++            p.dark_background,
++            bg,
++            p.darker_background,
++            p.darker_background,
++            mix(p.lighter_background, fg, 0.10),
++            mix(p.lighter_background, fg, 0.18),
++            mix(bg, fg, 0.16),
++            mix(bg, fg, 0.28),
++        )
++    } else {
++        (
++            p.dark_background,
++            bg,
++            p.darker_background,
++            p.darker_background,
++            mix(bg, fg, 0.08),
++            mix(bg, fg, 0.15),
++            mix(bg, fg, 0.16),
++            mix(bg, fg, 0.28),
++        )
++    };
++
++    let text_normal = ensure_contrast(fg, surface_panel, 4.5);
++    let text_muted = ensure_contrast(if dark { p.dark_foreground } else { mix(fg, bg, 0.25) }, surface_panel, 4.5);
++    let text_faint = ensure_contrast(if dark { p.muted } else { mix(fg, bg, 0.38) }, surface_panel, 3.0);
++    let accent_ui = ensure_contrast(accent, surface_panel, 3.0);
++    let accent_soft = with_alpha(accent_ui, if dark { 0x38 } else { 0x2E });
++    let accent_border = with_alpha(accent_ui, 0x80);
++    let close_text = on_color(p.red, Color32::BLACK, Color32::WHITE);
++
++    let mut colors = BTreeMap::new();
++    colors.insert(ColorToken::SurfaceBackground, to_rgba(surface_bg));
++    colors.insert(ColorToken::SurfaceCanvas, to_rgba(surface_canvas));
++    colors.insert(ColorToken::SurfacePanel, to_rgba(surface_panel));
++    colors.insert(ColorToken::SurfaceChrome, to_rgba(surface_bg));
++    colors.insert(ColorToken::SurfaceSunken, to_rgba(surface_sunken));
++    colors.insert(ColorToken::TextNormal, to_rgba(text_normal));
++    colors.insert(ColorToken::TextMuted, to_rgba(text_muted));
++    colors.insert(ColorToken::TextFaint, to_rgba(text_faint));
++    colors.insert(ColorToken::AccentSolid, to_rgba(accent_ui));
++    colors.insert(ColorToken::AccentSoft, to_rgba(accent_soft));
++    colors.insert(ColorToken::AccentBorder, to_rgba(accent_border));
++    colors.insert(ColorToken::LineBorder, to_rgba(border));
++    colors.insert(ColorToken::LineDivider, to_rgba(border));
++    colors.insert(ColorToken::LineControlEdge, to_rgba(ctrl_edge));
++    colors.insert(ColorToken::StateHover, to_rgba(hover));
++    colors.insert(ColorToken::StatePressed, to_rgba(pressed));
++    colors.insert(ColorToken::StateSelected, to_rgba(accent_soft));
++    colors.insert(ColorToken::StateSelectedHover, to_rgba(accent_soft));
++    colors.insert(ColorToken::CaptionCloseHover, to_rgba(p.red));
++    colors.insert(ColorToken::CaptionCloseText, to_rgba(close_text));
++    colors.insert(ColorToken::DataScope, to_rgba(surface_bg));
++
++    let mode_pins = Pins { colors, refs: BTreeMap::new() };
++    let pins = if dark {
++        ModePins { light: Pins::default(), dark: mode_pins }
++    } else {
++        ModePins { light: mode_pins, dark: Pins::default() }
++    };
++
++    let id = ThemeId::parse(&format!("omarchy.live.r{rev}")).unwrap_or_else(|_| {
++        ThemeId::parse("omarchy.live").unwrap_or_else(|_| craft::theme::builtins()[0].id.clone())
++    });
++
++    std::sync::Arc::new(ThemeDef {
++        id,
++        name: "Omarchy".to_string(),
++        version: rev.min(u32::MAX as u64) as u32,
++        seeds: Seeds {
++            neutral: to_rgba(surface_panel),
++            accent: to_rgba(accent_ui),
++            status: Status {
++                good: to_rgba(p.green),
++                warn: to_rgba(p.yellow),
++                bad: to_rgba(p.red),
++                info: to_rgba(p.blue),
++            },
++        },
++        mode_seeds: ModeSeeds::default(),
++        shape: None,
++        variants: if dark { Variants::DarkOnly } else { Variants::LightOnly },
++        pins,
++        high_contrast: ModePins::default(),
++        contrast_intent: ContrastIntent::Standard,
++        icon_pack: None,
++        apps: BTreeMap::new(),
++    })
++}
++
+ mod legacy;
+ #[allow(unused_imports)]
+ pub use legacy::*;
+diff --git i/crates/ui-egui/src/theme/legacy.rs w/crates/ui-egui/src/theme/legacy.rs
+index ab42e2d..cc69513 100644
+--- i/crates/ui-egui/src/theme/legacy.rs
++++ w/crates/ui-egui/src/theme/legacy.rs
+@@ -476,6 +476,45 @@ impl Tokens {
+             on_close: Color32::WHITE,
+         }
+     }
++
++    pub fn for_dark(dark: bool) -> Self {
++        if let Some(p) = crate::omarchy_theme::current()
++            && p.mode_dark == dark
++        {
++            return Tokens::from_omarchy(p);
++        }
++        if dark { Tokens::dark() } else { Tokens::light() }
++    }
++
++    pub fn from_omarchy(p: crate::omarchy_theme::OmarchyPalette) -> Self {
++        use crate::omarchy_theme::{ensure_contrast, mix, on_color, with_alpha};
++        let mut t = if p.mode_dark { Tokens::dark() } else { Tokens::light() };
++        let dark = p.mode_dark;
++        let bg = p.background;
++        let fg = p.foreground;
++        let accent = p.accent;
++        let (title_bar, ribbon, tab_strip, canvas, panel, menu, input, hover, pressed, border, border_strong) = if dark {
++            (p.dark_background, bg, p.dark_background, p.darker_background, mix(bg, p.dark_background, 0.35), p.lighter_background, p.dark_background, mix(p.lighter_background, fg, 0.12), mix(p.lighter_background, fg, 0.22), mix(bg, fg, 0.18), mix(bg, fg, 0.32))
++        } else {
++            (p.dark_background, bg, p.dark_background, p.darker_background, mix(bg, p.dark_background, 0.35), mix(bg, Color32::WHITE, 0.68), mix(bg, Color32::WHITE, 0.72), mix(bg, fg, 0.09), mix(bg, fg, 0.16), mix(bg, fg, 0.16), mix(bg, fg, 0.30))
++        };
++        let text = ensure_contrast(fg, ribbon, 4.5);
++        let text_dim = ensure_contrast(if dark { p.dark_foreground } else { mix(fg, bg, 0.28) }, ribbon, 4.5);
++        let accent_ui = ensure_contrast(accent, ribbon, 3.0);
++        t.dark = dark; t.title_bar = title_bar; t.ribbon = ribbon; t.tab_strip = tab_strip;
++        t.canvas = canvas; t.panel = panel; t.border = border; t.border_strong = border_strong;
++        t.text = text; t.text_dim = text_dim; t.text_disabled = mix(bg, fg, 0.42); t.icon = text;
++        t.hover = hover; t.pressed = pressed; t.checked = mix(ribbon, accent_ui, if dark { 0.28 } else { 0.20 });
++        t.accent = accent_ui; t.nav = mix(ribbon, accent_ui, if dark { 0.22 } else { 0.16 });
++        t.accent_text = ensure_contrast(accent, ribbon, 4.5); t.on_accent = on_color(accent_ui, Color32::BLACK, Color32::WHITE);
++        t.input = input; t.input_border = border_strong; t.group_label = text_dim;
++        t.ruler = if dark { p.lighter_background } else { Color32::WHITE };
++        t.ruler_margin = if dark { p.dark_background } else { p.darker_background };
++        t.ruler_tick = text_dim; t.status_bar = title_bar; t.selection = with_alpha(accent_ui, 0x55);
++        t.menu = menu; t.blue = p.blue; t.red = p.red; t.green = p.green; t.orange = p.orange;
++        t.balloon = menu; t.markup_area = panel; t.markup_edge = border;
++        t
++    }
+ }
+ 
+ /// Add `faces` after every other font of the interface families.
+@@ -676,8 +715,8 @@ fn tracked_job(text: &str, font: &FontId, tracking: f32, color: Color32) -> egui
+ /// Setting a concrete theme for `System` would pin the native window too, and macOS then stops
+ /// reporting appearance changes (#311).
+ pub fn apply(ctx: &egui::Context, appearance: Appearance) {
+-    ctx.set_visuals_of(egui::Theme::Light, visuals(&Tokens::light()));
+-    ctx.set_visuals_of(egui::Theme::Dark, visuals(&Tokens::dark()));
++    ctx.set_visuals_of(egui::Theme::Light, visuals(&Tokens::for_dark(false)));
++    ctx.set_visuals_of(egui::Theme::Dark, visuals(&Tokens::for_dark(true)));
+     ctx.all_styles_mut(|s| {
+         s.spacing.item_spacing = egui::vec2(6.0, 4.0);
+         s.spacing.button_padding = egui::vec2(8.0, 3.0);
+diff --git i/crates/ui-egui/src/window_ui.rs w/crates/ui-egui/src/window_ui.rs
+index 8cd1b7b..760bfd2 100644
+--- i/crates/ui-egui/src/window_ui.rs
++++ w/crates/ui-egui/src/window_ui.rs
+@@ -273,6 +273,7 @@ impl WordApp {
+             read_aloud_skip_citations: _,
+             keytips_enabled: _,
+             dark_page: _,
++            themed_page: _,
+             numerals: _,
+             check_spelling: _,
+             caret_animation: _,

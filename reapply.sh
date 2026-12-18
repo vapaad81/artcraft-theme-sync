@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+export PATH="$HOME/.cargo/bin:$PATH"
 
 PROJ="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HELPER="$PROJ/scripts/desktop_helper.py"
@@ -51,7 +52,11 @@ process_app() {
   target_dir="$PROJ/work/target/$app"
   build_dir="$PROJ/builds/${app}-${ver}"
   bin_path="$build_dir/$app"
-  patch_file="$PROJ/patches/${app}.patch"
+  if [[ -f "$PROJ/patches/${app}-${ver}.patch" ]]; then
+    patch_file="$PROJ/patches/${app}-${ver}.patch"
+  else
+    patch_file="$PROJ/patches/${app}.patch"
+  fi
   common_file="$PROJ/common/omarchy_theme.rs"
   patch_hash="$(sha256sum "$common_file" "$patch_file" | sha256sum | awk '{print $1}')"
   meta_file="$build_dir/meta.json"

@@ -1,0 +1,511 @@
+diff --git i/crates/ui-egui/src/app.rs w/crates/ui-egui/src/app.rs
+index e5480eb..c51eee5 100644
+--- i/crates/ui-egui/src/app.rs
++++ w/crates/ui-egui/src/app.rs
+@@ -122,6 +122,15 @@ impl SheetApp {
+         floating_pictures::forget_closed(ctx, &open);
+         self.chart_cache.get_mut().unwrap_or_else(std::sync::PoisonError::into_inner).retain_docs(open.iter().copied());
+         self.apply_font_state(ctx);
++        let omarchy_ctx = ctx.clone();
++        crate::omarchy_theme::start_watcher(move || omarchy_ctx.request_repaint());
++        let omarchy_rev = crate::omarchy_theme::revision();
++        let last_omarchy_rev = ctx.data(|d| d.get_temp::<u64>(egui::Id::NULL.with("artcraft_omarchy_rev"))).unwrap_or(0);
++        if last_omarchy_rev != omarchy_rev {
++            theme::apply_visuals(ctx);
++            ctx.data_mut(|d| d.insert_temp(egui::Id::NULL.with("artcraft_omarchy_rev"), omarchy_rev));
++            ctx.request_repaint();
++        }
+         if let Some(answer) = self.desktop_theme.take_change() {
+             self.desktop_dark = Some(answer);
+         }
+diff --git i/crates/ui-egui/src/app/commands.rs w/crates/ui-egui/src/app/commands.rs
+index 68694b0..52ab212 100644
+--- i/crates/ui-egui/src/app/commands.rs
++++ w/crates/ui-egui/src/app/commands.rs
+@@ -263,6 +263,10 @@ impl SheetApp {
+                 self.ui.animations = p.get("on").and_then(Json::as_bool).unwrap_or(!self.ui.animations);
+                 Ok(json!({"on": self.ui.animations}))
+             }
++            "view.themedGrid" => {
++                self.ui.themed_grid = p.get("on").and_then(Json::as_bool).unwrap_or(!self.ui.themed_grid);
++                Ok(json!({"on": self.ui.themed_grid}))
++            }
+             "options.autoComplete" => {
+                 self.ui.autocomplete = p.get("on").and_then(Json::as_bool).unwrap_or(!self.ui.autocomplete);
+                 Ok(json!({"on": self.ui.autocomplete}))
+diff --git i/crates/ui-egui/src/app/prefs.rs w/crates/ui-egui/src/app/prefs.rs
+index 47dfe1b..428d6eb 100644
+--- i/crates/ui-egui/src/app/prefs.rs
++++ w/crates/ui-egui/src/app/prefs.rs
+@@ -12,9 +12,12 @@ impl SheetApp {
+ 
+     /// Follows the desktop/system theme preference and records the effective theme.
+     pub(super) fn sync_theme_preference(&mut self, ctx: &egui::Context) {
++        let omarchy_theme = crate::omarchy_theme::current().map(|p| if p.mode_dark { egui::Theme::Dark } else { egui::Theme::Light });
+         let preference = match (
+             self.ui.system_theme,
+-            ctx.system_theme().or_else(|| self.desktop_dark.map(|d| if d { egui::Theme::Dark } else { egui::Theme::Light })),
++            omarchy_theme
++                .or_else(|| ctx.system_theme())
++                .or_else(|| self.desktop_dark.map(|d| if d { egui::Theme::Dark } else { egui::Theme::Light })),
+         ) {
+             (true, Some(egui::Theme::Dark)) => egui::ThemePreference::Dark,
+             (true, Some(egui::Theme::Light)) => egui::ThemePreference::Light,
+diff --git i/crates/ui-egui/src/backstage/print.rs w/crates/ui-egui/src/backstage/print.rs
+index a15c037..61fb342 100644
+--- i/crates/ui-egui/src/backstage/print.rs
++++ w/crates/ui-egui/src/backstage/print.rs
+@@ -81,7 +81,7 @@ pub(super) fn print(app: &mut SheetApp, ui: &mut Ui, bs: &mut Backstage, out: &m
+             let (rect, _) = ui.allocate_exact_size(vec2(w * scale, h * scale), Sense::hover());
+             let p = ui.painter();
+             p.rect_filled(rect.translate(vec2(2.0, 3.0)), 2.0, t.shadow);
+-            p.rect_filled(rect, 2.0, t.grid_bg);
++            p.rect_filled(rect, 2.0, egui::Color32::WHITE);
+             p.rect_stroke(rect, 2.0, Stroke::new(1.0, t.ribbon_border), StrokeKind::Inside);
+             if let Some(d) = app.session.active() {
+                 paint_page(p, rect, w, page, &d.wb, &t);
+diff --git i/crates/ui-egui/src/control.rs w/crates/ui-egui/src/control.rs
+index e882a98..1109691 100644
+--- i/crates/ui-egui/src/control.rs
++++ w/crates/ui-egui/src/control.rs
+@@ -272,6 +272,7 @@ pub fn handle(app: &mut SheetApp, ctx: &egui::Context, method: &str, p: &Json) -
+                 ("view.darkMode", "Dark Mode", ""),
+                 ("view.theme", "Display Theme", ""),
+                 ("view.animations", "Animations", "{on?: bool} (toggles without it) → {on}"),
++                ("view.themedGrid", "Themed Grid", "{on?: bool} (toggles without it) → {on}"),
+                 ("options.autoComplete", "Enable AutoComplete for cell values", "{on?: bool} (toggles without it) → {on}"),
+                 ("options.highlightActiveRow", "Highlight the active cell's row", "{on?: bool} (toggles without it) → {on}"),
+                 ("view.interfaceScale", "Interface Size", "{percent: 75–200 | \"auto\"} (100 = auto; clamped)"),
+diff --git i/crates/ui-egui/src/grid/cell_paint.rs w/crates/ui-egui/src/grid/cell_paint.rs
+index 2fc283d..fbe7f80 100644
+--- i/crates/ui-egui/src/grid/cell_paint.rs
++++ w/crates/ui-egui/src/grid/cell_paint.rs
+@@ -96,6 +96,23 @@ pub(super) fn look(wb: &Workbook, si: usize, sh: &Sheet, c: CellRef, cf: &mut Cf
+     (Look { style, fill, text_color }, cfl)
+ }
+ 
++/// Applies screen-only Omarchy grid colors to a resolved cell Look without mutating workbook styles.
++pub(super) fn apply_grid_palette(lk: &mut Look, gp: &theme::GridPalette) {
++    if !gp.themed {
++        return;
++    }
++    let eff_bg = lk.fill.unwrap_or(gp.bg);
++    lk.text_color = if lk.style.font.color == Color::Auto {
++        if lk.fill.is_none() {
++            gp.fg
++        } else {
++            crate::omarchy_theme::ensure_contrast(Color32::BLACK, eff_bg, 4.5)
++        }
++    } else {
++        crate::omarchy_theme::ensure_contrast(lk.text_color, eff_bg, 4.5)
++    };
++}
++
+ /// Text for a value with General narrowing to the available width.
+ pub(super) fn display_text(
+     wb: &Workbook,
+diff --git i/crates/ui-egui/src/grid/editor.rs w/crates/ui-egui/src/grid/editor.rs
+index 28fb89f..f737e1d 100644
+--- i/crates/ui-egui/src/grid/editor.rs
++++ w/crates/ui-egui/src/grid/editor.rs
+@@ -51,10 +51,12 @@ pub(super) fn in_cell_editor(app: &mut SheetApp, ui: &mut egui::Ui, geo: &Geo, s
+     };
+     // Grows to the left on a right-to-left sheet.
+     let erect = geo.mirror_rect(Rect::from_min_size(rect.min, vec2(w, h)));
+-    let fill = match st.fill.pattern {
+-        PatternType::Solid => st.fill.fg.resolve(&wb.theme).map(theme::color32).unwrap_or(Color32::WHITE),
+-        _ => Color32::WHITE,
++    let gp = Tokens::get(ui.ctx()).grid_palette(app.ui.themed_grid);
++    let explicit_fill = match st.fill.pattern {
++        PatternType::Solid => st.fill.fg.resolve(&wb.theme).map(theme::color32),
++        _ => None,
+     };
++    let fill = explicit_fill.unwrap_or(gp.bg);
+     let split = pos2(geo.cells.left() + geo.frozen_w, geo.cells.top() + geo.frozen_h);
+     let quadrant = Rect::from_min_max(
+         pos2(if cell.col >= geo.fc { split.x } else { geo.cells.left() }, if cell.row >= geo.fr { split.y } else { geo.cells.top() }),
+@@ -81,6 +83,15 @@ pub(super) fn in_cell_editor(app: &mut SheetApp, ui: &mut egui::Ui, geo: &Geo, s
+     // The theme's caret is meant for the UI chrome and vanishes on some fills (and, in the dark
+     // theme, on the white paper): pick black or white against the fill, like Excel.
+     child.visuals_mut().text_cursor.stroke.color = ink_on(fill);
++    if gp.themed {
++        let edit_text = if st.font.color == gridcraft_engine::model::Color::Auto {
++            if explicit_fill.is_none() { gp.fg } else { crate::omarchy_theme::ensure_contrast(Color32::BLACK, fill, 4.5) }
++        } else {
++            let raw = st.font.color.resolve(&wb.theme).map(theme::color32).unwrap_or(gp.fg);
++            crate::omarchy_theme::ensure_contrast(raw, fill, 4.5)
++        };
++        child.visuals_mut().override_text_color = Some(edit_text);
++    }
+     crate::formula_bar::editor_widget(app, &mut child, id, font, wrap, erect.width() - 4.0, erect.height() - 2.0);
+     ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique("gridcraft.cell_editor.rect"), erect));
+ }
+diff --git i/crates/ui-egui/src/grid/quadrant.rs w/crates/ui-egui/src/grid/quadrant.rs
+index a222222..62931a1 100644
+--- i/crates/ui-egui/src/grid/quadrant.rs
++++ w/crates/ui-egui/src/grid/quadrant.rs
+@@ -105,6 +105,7 @@ pub(crate) struct QuadrantPaint<'a> {
+     pub(crate) tokens: &'a Tokens,
+     /// The row to tint, when "Highlight the active cell's row" is on.
+     pub(crate) active_row: Option<u32>,
++    pub(crate) grid: theme::GridPalette,
+ }
+ 
+ /// Paint a worksheet quadrant, including backgrounds, borders, and text.
+@@ -140,12 +141,11 @@ fn paint_gridlines(q: &QuadrantPaint<'_>) {
+     let p = q.painter;
+     let geo = q.geo;
+     let sh = q.sheet;
+-    let t = q.tokens;
+     let (r0, r1) = q.rows;
+     let (c0, c1) = q.cols;
+     // Gridlines.
+     if sh.show_gridlines {
+-        let stroke = Stroke::new(1.0, t.gridline);
++        let stroke = Stroke::new(1.0, q.grid.gridline);
+         let top = geo.y(sh, r0);
+         let bottom = geo.y_end(sh, r1);
+         let left = geo.x(sh, c0);
+@@ -194,7 +194,8 @@ fn paint_backgrounds(q: &mut QuadrantPaint<'_>, cells: &[CellRef], merges: &[Ran
+             Some(m) => (geo.range_rect(sh, m), m.start),
+             None => (geo.cell_rect(sh, c), c),
+         };
+-        let (lk, cfl) = look(wb, si, sh, anchor, cf);
++        let (mut lk, cfl) = look(wb, si, sh, anchor, cf);
++        super::cell_paint::apply_grid_palette(&mut lk, &q.grid);
+         if let Some(f) = lk.fill {
+             p.rect_filled(rect.expand(0.0), 0.0, f);
+         } else if in_merge(c).is_some() {
+@@ -223,7 +224,8 @@ fn outside_text_cells(q: &mut QuadrantPaint<'_>, merges: &[RangeRef]) -> Vec<(Ce
+         let right = (c1.saturating_add(1)..=c1.saturating_add(20).min(MAX_COLS - 1)).map(|col| CellRef::new(r, col)).find(|&n| !empty_ok(n));
+         for n in [left, right].into_iter().flatten() {
+             if geo.same_col_pane(n.col, c0) && sh.col_width(n.col) > 0.0 && in_merge(n).is_none() {
+-                let (lk, cfl) = look(wb, si, sh, n, cf);
++                let (mut lk, cfl) = look(wb, si, sh, n, cf);
++                super::cell_paint::apply_grid_palette(&mut lk, &q.grid);
+                 outside.push((n, geo.cell_rect(sh, n), lk, cfl));
+             }
+         }
+@@ -367,7 +369,11 @@ fn paint_cell(q: &QuadrantPaint<'_>, painted: &(CellRef, Rect, Look, Option<CfLo
+     if text.is_empty() {
+         return;
+     }
+-    let color = ncolor.unwrap_or(lk.text_color);
++    let color = match ncolor {
++        Some(nc) if q.grid.themed => crate::omarchy_theme::ensure_contrast(nc, lk.fill.unwrap_or(q.grid.bg), 4.5),
++        Some(nc) => nc,
++        None => lk.text_color,
++    };
+     let direction = crate::text_direction::cell_direction(st.align.reading_order, &text);
+     let halign = match st.align.h {
+         HAlign::General => match v {
+@@ -489,11 +495,11 @@ fn paint_cell(q: &QuadrantPaint<'_>, painted: &(CellRef, Rect, Look, Option<CfLo
+             let extra_l = Rect::from_min_max(inner.min, pos2(rect.left() + 1.0, inner.bottom()));
+             let extra_r = Rect::from_min_max(pos2(rect.right() - 1.0, inner.top()), inner.max);
+             if extra_l.width() > 0.0 {
+-                p.rect_filled(extra_l, 0.0, t.grid_bg);
++                p.rect_filled(extra_l, 0.0, q.grid.bg);
+                 paint_active_row(q, Some(extra_l));
+             }
+             if extra_r.width() > 0.0 {
+-                p.rect_filled(extra_r, 0.0, t.grid_bg);
++                p.rect_filled(extra_r, 0.0, q.grid.bg);
+                 paint_active_row(q, Some(extra_r));
+             }
+         }
+@@ -601,14 +607,36 @@ fn paint_borders(q: &mut QuadrantPaint<'_>, looks: &[(CellRef, Rect, Look, Optio
+             if line.is_none() {
+                 continue;
+             }
+-            let col = col32(line.color, wb, Color32::BLACK);
++            let border_col = |c: gridcraft_engine::model::Color| -> Color32 {
++                if q.grid.themed {
++                    if c == gridcraft_engine::model::Color::Auto {
++                        crate::omarchy_theme::mix(q.grid.bg, q.grid.fg, 0.65)
++                    } else {
++                        crate::omarchy_theme::ensure_contrast(col32(c, wb, q.grid.fg), q.grid.bg, 3.0)
++                    }
++                } else {
++                    col32(c, wb, Color32::BLACK)
++                }
++            };
++            let col = border_col(line.color);
+             paint_border(p, pts, line.style, col);
+         }
++        let diag_col = |c: gridcraft_engine::model::Color| -> Color32 {
++            if q.grid.themed {
++                if c == gridcraft_engine::model::Color::Auto {
++                    crate::omarchy_theme::mix(q.grid.bg, q.grid.fg, 0.65)
++                } else {
++                    crate::omarchy_theme::ensure_contrast(col32(c, wb, q.grid.fg), q.grid.bg, 3.0)
++                }
++            } else {
++                col32(c, wb, Color32::BLACK)
++            }
++        };
+         if !b.diag_down.is_none() {
+-            paint_border(p, [rect.left_top(), rect.right_bottom()], b.diag_down.style, col32(b.diag_down.color, wb, Color32::BLACK));
++            paint_border(p, [rect.left_top(), rect.right_bottom()], b.diag_down.style, diag_col(b.diag_down.color));
+         }
+         if !b.diag_up.is_none() {
+-            paint_border(p, [rect.left_bottom(), rect.right_top()], b.diag_up.style, col32(b.diag_up.color, wb, Color32::BLACK));
++            paint_border(p, [rect.left_bottom(), rect.right_top()], b.diag_up.style, diag_col(b.diag_up.color));
+         }
+         // Comment / note indicator.
+         if let Some(cm) = sh.comments.get(c) {
+diff --git i/crates/ui-egui/src/grid/show.rs w/crates/ui-egui/src/grid/show.rs
+index e1c5227..91458ae 100644
+--- i/crates/ui-egui/src/grid/show.rs
++++ w/crates/ui-egui/src/grid/show.rs
+@@ -171,7 +171,8 @@ pub fn show(app: &mut SheetApp, ui: &mut egui::Ui) {
+     let outline = selection_outline(app, ui, &geo, sh, &sel, place, now);
+     app.grid.geo = Some(geo.clone());
+     let painter = ui.painter_at(rect);
+-    painter.rect_filled(rect, 0.0, t.grid_bg);
++    let gp = t.grid_palette(app.ui.themed_grid);
++    painter.rect_filled(rect, 0.0, gp.bg);
+     // Everything up to the headers is painted in logical (left-to-right) coordinates.
+     let mirror_from = painter.add(egui::Shape::Noop);
+     // A rule over a whole column scans it for its statistics: done once per change of the sheet,
+@@ -466,6 +467,7 @@ fn paint_panes(input: PanesInput<'_>, cf: &mut CfCache) -> Vec<PaneQuad> {
+             cf,
+             tokens: t,
+             active_row,
++            grid: t.grid_palette(app.ui.themed_grid),
+         });
+         paint_selection(SelectionPaintInput { painter: &p, geo, sheet: sh, selection: sel, outline, tokens: t, app, rows: *rows, cols: *cols });
+     }
+diff --git i/crates/ui-egui/src/lib.rs w/crates/ui-egui/src/lib.rs
+index cee822b..f52ad68 100644
+--- i/crates/ui-egui/src/lib.rs
++++ w/crates/ui-egui/src/lib.rs
+@@ -90,6 +90,7 @@ pub use clock::{monotonic_ms, now_ms};
+ pub use services::{Chrome, Inbox, Services};
+ pub use state::{NoticeKind, OpenWindow, SaveAnswer, SheetView};
+ pub mod desktop_theme;
++pub mod omarchy_theme;
+ 
+ fn parse_resize_direction(value: &str) -> Option<egui::ResizeDirection> {
+     match value {
+@@ -127,6 +128,8 @@ pub struct UiState {
+     /// Tint the active cell's whole row (File ▸ Options ▸ General), on every sheet and workbook, so
+     /// the eye keeps its place across a wide table. A preference: nothing goes into the file.
+     pub highlight_active_row: bool,
++    /// Match the spreadsheet grid background and default text to the Omarchy theme (screen only).
++    pub themed_grid: bool,
+     /// AutoSave (the title-bar switch): save saved-to-file .xlsx workbooks shortly after every
+     /// change. A preference like the rest of this struct — it stays on across restarts (#1901).
+     pub autosave: bool,
+@@ -179,6 +182,7 @@ impl Default for UiState {
+             animations: true,
+             autocomplete: true,
+             highlight_active_row: false,
++            themed_grid: true,
+             autosave: false,
+             recent: vec![],
+             keytip_invoke: None,
+diff --git i/crates/ui-egui/src/paper_view.rs w/crates/ui-egui/src/paper_view.rs
+index eaf551e..77fc5fd 100644
+--- i/crates/ui-egui/src/paper_view.rs
++++ w/crates/ui-egui/src/paper_view.rs
+@@ -145,7 +145,8 @@ pub(crate) fn paint_pages(input: PagePaintInput<'_>, cf: &mut CfCache) -> Vec<gr
+             continue;
+         }
+         cells.rect_filled(page.translate(vec2(1.5, 2.0)), 0.0, t.shadow);
+-        cells.rect_filled(page, 0.0, t.grid_bg);
++        let gp = t.grid_palette(app.ui.themed_grid);
++        cells.rect_filled(page, 0.0, gp.bg);
+         let (Some((r0, r1)), Some((c0, c1))) = (pg.row_band(i), pg.col_band(j)) else { continue };
+         let clip = screen_rect(geo, pg.content_rect(i, j)).intersect(geo.cells);
+         if !clip.is_positive() {
+@@ -174,10 +175,11 @@ pub(crate) fn paint_pages(input: PagePaintInput<'_>, cf: &mut CfCache) -> Vec<gr
+             cf,
+             tokens: t,
+             active_row,
++            grid: gp,
+         });
+         if !pg.is_data_page(i, j) {
+             // "Click to add data" pages: faded until something is typed there.
+-            pc.rect_filled(clip, 0.0, t.grid_bg.gamma_multiply(0.75));
++            pc.rect_filled(clip, 0.0, gp.bg.gamma_multiply(0.75));
+             // The fade would all but hide the active row's band: it goes on again.
+             if let Some(band) = active_row.and_then(|row| grid::active_row_band(geo, sh, row, rows, cols)) {
+                 pc.rect_filled(band, 0.0, t.active_row);
+diff --git i/crates/ui-egui/src/ribbon/view.rs w/crates/ui-egui/src/ribbon/view.rs
+index e803d11..38f56df 100644
+--- i/crates/ui-egui/src/ribbon/view.rs
++++ w/crates/ui-egui/src/ribbon/view.rs
+@@ -125,6 +125,16 @@ pub(super) fn view(app: &mut SheetApp, ui: &mut Ui) {
+             act(app, "view.animations", json!({"on": animations}));
+         }
+     });
++    ui.add_space(6.0);
++    ui.vertical(|ui| {
++        let mut themed_grid = app.ui.themed_grid;
++        let hint = lang.tr("Match the spreadsheet grid background and default text to the Omarchy theme. Saved files, PDFs and printing keep original colors.");
++        let resp = ui.checkbox(&mut themed_grid, lang.tr("Themed Grid")).on_hover_text(hint);
++        control_keytip(app, ui, &resp, "view.themedGrid");
++        if resp.changed() || invoke(app, "view.themedGrid") {
++            act(app, "view.themedGrid", json!({"on": checkbox_on(resp.changed(), themed_grid)}));
++        }
++    });
+     sep(ui);
+     // Interface size (issue #230): scales the whole window on top of the desktop's scale.
+     ui.vertical(|ui| {
+diff --git i/crates/ui-egui/src/theme.rs w/crates/ui-egui/src/theme.rs
+index 1910a8a..f637cfa 100644
+--- i/crates/ui-egui/src/theme.rs
++++ w/crates/ui-egui/src/theme.rs
+@@ -42,6 +42,15 @@ use font_setup::{candidates, craft_font_faces, font_definitions_impl, try_load};
+ #[cfg(test)]
+ pub(crate) use font_setup::{drop_unparseable_fonts, font_parses};
+ 
++/// Screen-only worksheet grid palette (never written to workbooks, PDFs, or print output).
++#[derive(Clone, Copy, Debug)]
++pub struct GridPalette {
++    pub bg: Color32,
++    pub fg: Color32,
++    pub gridline: Color32,
++    pub themed: bool,
++}
++
+ #[derive(Clone, Copy, Debug, PartialEq)]
+ pub struct Tokens {
+     pub dark: bool,
+@@ -296,8 +305,110 @@ impl Tokens {
+         }
+     }
+ 
++    pub fn for_dark(dark: bool) -> Tokens {
++        if let Some(p) = crate::omarchy_theme::current()
++            && p.mode_dark == dark
++        {
++            return Tokens::from_omarchy(p);
++        }
++        Tokens::palette(dark)
++    }
++
++    pub fn from_omarchy(p: crate::omarchy_theme::OmarchyPalette) -> Tokens {
++        use crate::omarchy_theme::{ensure_contrast, mix, on_color, with_alpha};
++        let mut t = Tokens::palette(p.mode_dark);
++        let dark = p.mode_dark;
++        let bg = p.background;
++        let fg = p.foreground;
++        let accent = p.accent;
++
++        let (window, ribbon, menu_bg, input_bg, tab_active, desk, hover, pressed, border, header_bg, header_sel_bg) = if dark {
++            let window = p.dark_background;
++            let ribbon = bg;
++            let menu_bg = p.lighter_background;
++            let input_bg = p.dark_background;
++            let tab_active = p.lighter_background;
++            let desk = p.darker_background;
++            let hover = mix(p.lighter_background, fg, 0.12);
++            let pressed = mix(p.lighter_background, fg, 0.22);
++            let border = mix(bg, fg, 0.18);
++            let header_bg = mix(bg, p.lighter_background, 0.35);
++            let header_sel_bg = mix(header_bg, accent, 0.22);
++            (window, ribbon, menu_bg, input_bg, tab_active, desk, hover, pressed, border, header_bg, header_sel_bg)
++        } else {
++            let window = p.dark_background;
++            let ribbon = bg;
++            let menu_bg = mix(bg, Color32::WHITE, 0.68);
++            let input_bg = mix(bg, Color32::WHITE, 0.72);
++            let tab_active = mix(bg, Color32::WHITE, 0.75);
++            let desk = p.darker_background;
++            let hover = mix(bg, fg, 0.09);
++            let pressed = mix(bg, fg, 0.16);
++            let border = mix(bg, fg, 0.16);
++            let header_bg = p.dark_background;
++            let header_sel_bg = mix(header_bg, accent, 0.18);
++            (window, ribbon, menu_bg, input_bg, tab_active, desk, hover, pressed, border, header_bg, header_sel_bg)
++        };
++
++        let text = ensure_contrast(fg, ribbon, 4.5);
++        let text_dim = ensure_contrast(if dark { p.dark_foreground } else { mix(fg, bg, 0.28) }, ribbon, 4.5);
++        let text_disabled = mix(bg, fg, 0.42);
++        let accent_ui = ensure_contrast(accent, ribbon, 3.0);
++        let accent_dark = if dark { mix(accent_ui, bg, 0.20) } else { mix(accent_ui, Color32::BLACK, 0.18) };
++        let accent_soft = mix(ribbon, accent_ui, if dark { 0.24 } else { 0.16 });
++        let on_accent = on_color(accent_ui, p.darker_background, Color32::WHITE);
++        let sheet_accent = ensure_contrast(accent, Color32::WHITE, 3.0);
++
++        t.dark = dark;
++        t.window = window;
++        t.ribbon = ribbon;
++        t.ribbon_border = border;
++        t.text = text;
++        t.text_dim = text_dim;
++        t.text_disabled = text_disabled;
++        t.accent = accent_ui;
++        t.accent_dark = accent_dark;
++        t.accent_soft = accent_soft;
++        t.hover = hover;
++        t.pressed = pressed;
++        t.separator = border;
++        t.desk = desk;
++        t.header_bg = header_bg;
++        t.header_text = ensure_contrast(if dark { p.light_foreground } else { fg }, header_bg, 4.5);
++        t.header_line = border;
++        t.header_sel_bg = header_sel_bg;
++        t.header_sel_text = ensure_contrast(accent, header_sel_bg, 4.5);
++        t.header_all_bg = mix(header_bg, accent, 0.20);
++        t.sel_fill = with_alpha(sheet_accent, 0x20);
++        t.active_row = with_alpha(sheet_accent, 0x2A);
++        t.sel_border = sheet_accent;
++        t.input_bg = input_bg;
++        t.input_border = mix(bg, fg, 0.26);
++        t.tab_bar = window;
++        t.tab_active = tab_active;
++        t.status_bar = window;
++        t.menu_bg = menu_bg;
++        t.on_accent = on_accent;
++        t.notice_info_bg = mix(ribbon, p.blue, if dark { 0.20 } else { 0.14 });
++        t.notice_info_border = mix(ribbon, p.blue, if dark { 0.42 } else { 0.35 });
++        t
++    }
++
++    /// Screen-only colors for the worksheet grid canvas. Print preview and saved files stay on white.
++    pub fn grid_palette(&self, themed_grid: bool) -> GridPalette {
++        if themed_grid {
++            if let Some(p) = crate::omarchy_theme::current() {
++                let bg = p.background;
++                let fg = crate::omarchy_theme::ensure_contrast(p.foreground, bg, 4.5);
++                let gridline = crate::omarchy_theme::mix(bg, fg, if p.mode_dark { 0.18 } else { 0.15 });
++                return GridPalette { bg, fg, gridline, themed: true };
++            }
++        }
++        GridPalette { bg: self.grid_bg, fg: self.cell_text, gridline: self.gridline, themed: false }
++    }
++
+     pub fn get(ctx: &egui::Context) -> Tokens {
+-        if ctx.global_style().visuals.dark_mode { Tokens::dark() } else { Tokens::light() }
++        Tokens::for_dark(ctx.global_style().visuals.dark_mode)
+     }
+ 
+     /// The ring around a focused control on a popup or menu surface. The sheet's own focus colour
+@@ -334,11 +445,11 @@ pub fn contrast(a: Color32, b: Color32) -> f32 {
+ }
+ 
+ /// Installs light and dark token visuals in both theme slots, keeps the 2-3 px widget and 8-10 px window/menu corner radii from 0.36, and sets spacing, text styles and the active theme.
+-pub fn apply(ctx: &egui::Context, dark: bool) {
++pub fn apply_visuals(ctx: &egui::Context) {
+     // Install both palettes before System can switch between the style slots.
+     for theme in [egui::Theme::Light, egui::Theme::Dark] {
+         let dark = theme == egui::Theme::Dark;
+-        let t = if dark { Tokens::dark() } else { Tokens::light() };
++        let t = Tokens::for_dark(dark);
+         let mut v = if dark { Visuals::dark() } else { Visuals::light() };
+         v.panel_fill = t.window;
+         v.window_fill = t.menu_bg;
+@@ -363,6 +474,10 @@ pub fn apply(ctx: &egui::Context, dark: bool) {
+         v.popup_shadow = egui::epaint::Shadow { offset: [0, 4], blur: 16, spread: 0, color: t.shadow };
+         ctx.set_visuals_of(theme, v);
+     }
++}
++
++pub fn apply(ctx: &egui::Context, dark: bool) {
++    apply_visuals(ctx);
+     ctx.options_mut(|o| o.fallback_theme = egui::Theme::Light);
+     ctx.set_theme(if dark { egui::Theme::Dark } else { egui::Theme::Light });
+     ctx.all_styles_mut(|s| {

@@ -84,6 +84,7 @@ def write_synced_desktop(app: str, version: str, binary_path: str, appimage_path
     meta = APP_META[app]
     backup_desktop(app)
     desktop_path = APPS_DIR / meta["desktop"]
+    existing_mime = parse_desktop(desktop_path).get("MimeType") or parse_desktop(ORIG_BACKUP_DIR / meta["desktop"]).get("MimeType") or meta["mime"]
     content = "\n".join([
         "[Desktop Entry]",
         "Type=Application",
@@ -94,7 +95,7 @@ def write_synced_desktop(app: str, version: str, binary_path: str, appimage_path
         "Terminal=false",
         f"Categories={meta['categories']}",
         f"StartupWMClass={meta['wmclass']}",
-        f"MimeType={meta['mime']}",
+        f"MimeType={existing_mime}",
         "X-ArtCraft-Launcher=true",
         f"X-ArtCraft-Theme-Sync-Version={version}",
         f"X-ArtCraft-Theme-Sync-AppImage={appimage_path}",

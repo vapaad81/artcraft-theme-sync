@@ -104,3 +104,18 @@ To return launchers to the original AppImages:
   - `crates/ui-egui/src/grid/{show,quadrant,cell_paint,editor}.rs` & `paper_view.rs`: paints grid background, gridlines, default text, default borders, overflow masks, and in-cell editor using `GridPalette` with WCAG contrast checks for explicit colors.
   - `crates/ui-egui/src/backstage/print.rs`: explicitly paints print preview paper with `egui::Color32::WHITE`.
   - `crates/ui-egui/src/ribbon/view.rs`, `app/commands.rs`, `control.rs`: adds **View › Themed Grid** checkbox and `view.themedGrid` command (leaving title-bar Dark Mode untouched).
+
+## Version-Specific Patches
+
+`reapply.sh` uses `patches/<app>-<version>.patch` when it exists and falls back to `patches/<app>.patch`:
+
+- `patches/wordcraft-0.18.1.patch`: WordCraft 0.18.1 (theme code in `theme.rs`, settings in `~/.config/wordcraft/ui.json`).
+- `patches/wordcraft-0.21.0.patch`: WordCraft 0.21.0 (theme code also in `theme/legacy.rs`; settings, including `themedPage`, in `~/.config/wordcraft/config.toml`; **Switch Modes** is shown directly in the View tab's **Dark Mode** group). The same patch is stored as `patches/wordcraft.patch`.
+- `patches/gridcraft-0.19.1.patch`: GridCraft 0.19.1.
+- `patches/gridcraft-0.20.0.patch`: GridCraft 0.20.0 (small context changes in `app.rs`, `lib.rs` and `theme.rs`). The same patch is stored as `patches/gridcraft.patch`.
+
+When adapting to a newer version, save the result as `patches/<app>-<version>.patch` so the older versions keep working.
+
+`scripts/desktop_helper.py` keeps the existing `MimeType=` line of the installed `.desktop` entry, so file types added by newer versions (such as WordCraft 0.21.0's `text/markdown`, `text/x-tex` and `text/html`) stay associated, and writes unquoted `Exec=` paths.
+
+`reapply.sh` adds `~/.cargo/bin` to `PATH` so a Rust installed with rustup is found.

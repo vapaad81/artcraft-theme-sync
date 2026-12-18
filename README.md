@@ -24,8 +24,8 @@ The page and grid theming only changes what you see on screen. Saved files, PDF 
 - **WordCraft** (switch: **View › Dark Mode › Switch Modes**, on by default):
   - The page background uses the theme `background`, default text uses the theme `foreground`, and default headings (Heading 1 to Heading 5) use the theme `accent`, adjusted for contrast.
   - Text and highlights that were given a color keep that color, adjusted only when it would be hard to read against the themed background. Pictures keep their own colors.
-  - Switch it off with **View › Dark Mode › Switch Modes** (on a narrow window this is inside the **Dark Mode** menu), or with **File › Options › Theme page with Omarchy colors**. The document then shows on white paper with its original colors, while the interface stays themed.
-  - The choice is saved in `~/.config/wordcraft/ui.json` (`themedPage`).
+  - Switch it off with **View › Dark Mode › Switch Modes**. The document then shows on white paper with its original colors, while the interface stays themed. In WordCraft 0.21.0, **Switch Modes** is a button in the **Dark Mode** group of the View tab. In WordCraft 0.18.1, it is under the **Dark Mode** menu on the View tab, and there is also a **File › Options › Theme page with Omarchy colors** checkbox.
+  - The choice is saved as `themedPage`, in `~/.config/wordcraft/config.toml` in WordCraft 0.21.0 and in `~/.config/wordcraft/ui.json` in WordCraft 0.18.1.
 - **GridCraft** (switch: **View › Themed Grid**, on by default):
   - The grid background uses the theme `background`, default cell text uses the theme `foreground`, and gridlines adapt to stay visible.
   - Cells that were given a fill or font color keep it, adjusted only when it would be hard to read.
@@ -48,6 +48,8 @@ Each app remembers its own switch. If you switch it off, it stays off for the ne
 | ![GridCraft print preview on white paper](screenshots/gridcraft-print-preview.png) | |
 | GridCraft print preview stays on white paper | |
 
+These screenshots were taken with WordCraft 0.18.1 and GridCraft 0.19.1. The later supported versions look the same apart from WordCraft 0.21.0 showing **Switch Modes** directly on the View tab.
+
 ## Requirements
 
 - Omarchy (Linux, x86_64), which provides the theme files.
@@ -56,7 +58,10 @@ Each app remembers its own switch. If you switch it off, it stays off for the ne
 
 ### Supported versions
 
-**Pending:** the patches in this copy currently target WordCraft 0.18.1 and GridCraft 0.19.1. Support for WordCraft 0.21.0 and GridCraft 0.20.0 is still being prepared and is not included yet.
+Supported versions: **WordCraft 0.21.0 and 0.18.1**, **GridCraft 0.20.0 and 0.19.1**.
+
+`reapply.sh` picks the patch for the installed version (`patches/<app>-<version>.patch`) and uses `patches/<app>.patch` for any other version.
+
 The saved patches target specific upstream versions. A newer release may move the theme code, and then `reapply.sh` reports `CONFLICT` for that app, leaves its current launcher working, and stops. [AGENTS.md](AGENTS.md) explains how to adapt a patch.
 
 ## Install
@@ -101,7 +106,8 @@ Other commands:
 ## Repository layout
 
 - `common/omarchy_theme.rs`: Omarchy `colors.toml` parser, live watcher and contrast utilities, shared by both apps. No extra crate dependencies.
-- `patches/wordcraft.patch`, `patches/gridcraft.patch`: the changes applied to the upstream source of each app.
+- `patches/wordcraft-0.21.0.patch`, `patches/wordcraft-0.18.1.patch`, `patches/gridcraft-0.20.0.patch`, `patches/gridcraft-0.19.1.patch`: the changes applied to each supported upstream version.
+- `patches/wordcraft.patch`, `patches/gridcraft.patch`: fallback patches, the same as the latest supported versions, used for other versions.
 - `reapply.sh`, `status.sh`, `restore.sh`, `scripts/desktop_helper.py`: setup, status and restore scripts.
 - `scripts/verify_screenshots.py`: optional visual check. It opens both apps, switches the Omarchy theme to test live switching, saves screenshots in `screenshots/`, and restores the original theme. It overwrites screenshots in that folder.
 - `work/`, `builds/`, `backups/`: created locally and ignored by git. They hold source checkouts, build caches, patched binaries and launcher backups.
