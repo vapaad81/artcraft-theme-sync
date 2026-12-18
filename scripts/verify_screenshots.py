@@ -79,7 +79,7 @@ try:
     time.sleep(1.0)
 
     wc_cli = CtrlClient(wc_port)
-    print("WC auth:", wc_cli.send({"id": 1, "method": "auth", "key": wc_key}))
+    print("WC auth:", wc_cli.send({"id": 1, "method": "auth", "params": {"token": wc_key}}))
     gc_cli = CtrlClient(gc_port)
     print("GC auth:", gc_cli.send({"id": 0, "method": "auth", "params": {"token": gc_tok}}))
 
