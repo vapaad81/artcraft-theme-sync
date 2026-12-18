@@ -39,16 +39,20 @@ Each app remembers its own switch. If you switch it off, it stays off for the ne
 
 | | |
 | --- | --- |
-| ![WordCraft with the themed page on, dark Omarchy theme](screenshots/wordcraft-themed-on-dark.png) | ![WordCraft with the themed page off, dark Omarchy theme](screenshots/wordcraft-themed-off-dark.png) |
-| WordCraft, themed page **on** (dark theme) | WordCraft, themed page **off**: original white page, themed interface |
+| ![WordCraft with the themed page on, Tokyo Night](screenshots/wordcraft-themed-on-tokyo-night.png) | ![WordCraft with the themed page off, Tokyo Night](screenshots/wordcraft-themed-off-tokyo-night.png) |
+| WordCraft, themed page **on** (Tokyo Night) | WordCraft, themed page **off**: original white page, themed interface |
+| ![WordCraft with the themed page on, Jade Horse](screenshots/wordcraft-themed-on-jade-horse.png) | ![WordCraft with the themed page off, Jade Horse](screenshots/wordcraft-themed-off-jade-horse.png) |
+| WordCraft, themed page **on** (Jade Horse) | WordCraft, themed page **off**: original white page, themed interface |
 | ![WordCraft with the themed page on, Catppuccin Latte](screenshots/wordcraft-themed-on-latte.png) | ![GridCraft with the themed grid on, Catppuccin Latte](screenshots/gridcraft-themed-on-latte.png) |
-| WordCraft, themed page **on** (Catppuccin Latte) | GridCraft, themed grid **on** (Catppuccin Latte) |
-| ![GridCraft with the themed grid on, dark Omarchy theme](screenshots/gridcraft-themed-on-dark.png) | ![GridCraft with the themed grid off, dark Omarchy theme](screenshots/gridcraft-themed-off-dark.png) |
-| GridCraft, themed grid **on** (dark theme) | GridCraft, themed grid **off**: original white grid, themed interface |
+| WordCraft, themed page **on** (Catppuccin Latte, light theme) | GridCraft, themed grid **on** (Catppuccin Latte) |
+| ![GridCraft with the themed grid on, Tokyo Night](screenshots/gridcraft-themed-on-tokyo-night.png) | ![GridCraft with the themed grid off, Tokyo Night](screenshots/gridcraft-themed-off-tokyo-night.png) |
+| GridCraft, themed grid **on** (Tokyo Night) | GridCraft, themed grid **off**: original white grid, themed interface |
+| ![GridCraft with the themed grid on, Jade Horse](screenshots/gridcraft-themed-on-jade-horse.png) | ![GridCraft with the themed grid off, Jade Horse](screenshots/gridcraft-themed-off-jade-horse.png) |
+| GridCraft, themed grid **on** (Jade Horse) | GridCraft, themed grid **off**: original white grid, themed interface |
 | ![GridCraft print preview on white paper](screenshots/gridcraft-print-preview.png) | |
 | GridCraft print preview stays on white paper | |
 
-These screenshots were taken with WordCraft 0.18.1 and GridCraft 0.19.1. The later supported versions look the same apart from WordCraft 0.21.0 showing **Switch Modes** directly on the View tab.
+These screenshots were retaken with WordCraft 0.21.0 and GridCraft 0.20.0, the currently supported builds. The GridCraft print preview shot is from 0.19.1; the print path is unchanged between versions.
 
 ## Requirements
 
