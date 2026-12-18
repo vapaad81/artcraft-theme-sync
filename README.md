@@ -116,6 +116,13 @@ Other commands:
 - `scripts/verify_screenshots.py`: optional visual check. It opens both apps, switches the Omarchy theme to test live switching, saves screenshots in `screenshots/`, and restores the original theme. It overwrites screenshots in that folder.
 - `work/`, `builds/`, `backups/`: created locally and ignored by git. They hold source checkouts, build caches, patched binaries and launcher backups.
 
+## Contributors
+
+Built with AI assistants working under Garrett Peebles's direction:
+
+- **Grokbot** — implemented the original theme sync on gpx-zen: the shared Omarchy palette parser and live watcher, the WordCraft and GridCraft patches, and the `reapply.sh` / `status.sh` / `restore.sh` tooling.
+- **Qwen4** — audited and verified that work on GPX-Archinstein, updated the documentation, recaptured the showcase screenshots on the supported builds, published this repository, and filed the upstream feature requests ([storytold/wordcraft#11432](https://github.com/storytold/wordcraft/issues/11432), [storytold/gridcraft#5636](https://github.com/storytold/gridcraft/issues/5636)).
+
 ## License and attribution
 
 The scripts, patches and shared theme code in this repository are released under the [MIT License](LICENSE), Copyright (c) 2026 Garrett Peebles.
