@@ -1,0 +1,7 @@
+work/
+builds/
+backups/
+target/
+*.AppImage
+__pycache__/
+*.pyc
