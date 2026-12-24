@@ -1,8 +1,8 @@
 diff --git i/crates/render/src/lib.rs w/crates/render/src/lib.rs
-index 88004eb..fcd4379 100644
+index cd5e39f..2b1f305 100644
 --- i/crates/render/src/lib.rs
 +++ w/crates/render/src/lib.rs
-@@ -190,6 +190,17 @@ pub struct RenderOptions {
+@@ -192,6 +192,17 @@ pub struct RenderOptions {
      /// Read Mode's Page Color: paper drawn instead of the document's page color and page
      /// picture. `None` shows the document's page background. Screen only.
      pub read_paper: Option<Rgb>,
@@ -20,7 +20,7 @@ index 88004eb..fcd4379 100644
  }
  
  /// The order of a screen's red, green and blue stripes, left to right, within each pixel.
-@@ -212,36 +223,83 @@ pub const DARK_PAPER: u8 = 0x33;
+@@ -214,36 +225,83 @@ pub const DARK_PAPER: u8 = 0x33;
  /// Read Mode's Sepia paper: Word's RGB (112, 66, 20) at 80% transparency over white.
  pub const SEPIA_PAPER: Rgb = Rgb(0xE2, 0xD9, 0xD0);
  
@@ -114,7 +114,7 @@ index 88004eb..fcd4379 100644
          if !self.dark {
              return c;
          }
-@@ -249,13 +307,13 @@ impl RenderOptions {
+@@ -251,13 +309,13 @@ impl RenderOptions {
          Rgb(f(c.0), f(c.1), f(c.2))
      }
  
@@ -125,7 +125,7 @@ index 88004eb..fcd4379 100644
 -    /// 4.5:1 against the dimmed background (pure blue or red on a dim olive). White always
 -    /// reaches it: no dimmed background is lighter than #4A4A4A.
      pub fn ink_text(&self, c: Rgb, bg: Option<Rgb>) -> Rgb {
-+        if let Some(tp) = self.theme_page {
++        if self.theme_page.is_some() {
 +            let inked = self.ink(c);
 +            let Some(bg) = bg else { return inked };
 +            let eff_bg = self.ink_bg(bg);
@@ -134,7 +134,7 @@ index 88004eb..fcd4379 100644
          let inked = self.ink(c);
          let Some(bg) = bg.filter(|_| self.dark) else { return inked };
          let lighter = if c.luma() > inked.luma() { c } else { inked };
-@@ -304,6 +362,7 @@ impl Default for RenderOptions {
+@@ -306,6 +364,7 @@ impl Default for RenderOptions {
              dark: false,
              dark_paper: DARK_PAPER,
              read_paper: None,
@@ -143,10 +143,10 @@ index 88004eb..fcd4379 100644
      }
  }
 diff --git i/crates/ui-egui/src/app.rs w/crates/ui-egui/src/app.rs
-index 498beb9..3a110d2 100644
+index 6295a55..10af1e4 100644
 --- i/crates/ui-egui/src/app.rs
 +++ w/crates/ui-egui/src/app.rs
-@@ -221,13 +221,30 @@ impl WordApp {
+@@ -232,13 +232,30 @@ impl WordApp {
          let point = self.ui.touchpad_scroll_speed.touchpad_factor();
          #[cfg(target_arch = "wasm32")]
          let point = self.ui.scroll_speed.wheel_factor();
@@ -177,8 +177,8 @@ index 498beb9..3a110d2 100644
 +        }
          env.motion = self.ui.animations.motion_drawn(self.software_drawing);
          env.sizes = std::sync::Arc::clone(&APP_SIZES);
-         env
-@@ -350,6 +367,8 @@ impl WordApp {
+         // Windows can show its own I-beam white over a light field (#7757, #8983); other platforms ignore this.
+@@ -362,6 +379,8 @@ impl WordApp {
  
      /// [`WordApp::logic`] inside the frame's roots, if any.
      fn frame_logic(&mut self, ctx: &egui::Context) {
@@ -188,7 +188,7 @@ index 498beb9..3a110d2 100644
          if self.ctx.is_none() {
              theme::set_dark_text_curve(ctx);
 diff --git i/crates/ui-egui/src/app/prefs.rs w/crates/ui-egui/src/app/prefs.rs
-index e7a696a..3c75195 100644
+index dd80d5e..685ae0c 100644
 --- i/crates/ui-egui/src/app/prefs.rs
 +++ w/crates/ui-egui/src/app/prefs.rs
 @@ -17,6 +17,9 @@ impl WordApp {
@@ -215,11 +215,11 @@ index e7a696a..3c75195 100644
          self.session.view.nav_pane = self.ui.nav_pane;
          self.session.view.styles_pane_dock = self.ui.styles_pane_dock;
 diff --git i/crates/ui-egui/src/canvas.rs w/crates/ui-egui/src/canvas.rs
-index 35d3e1b..92087cf 100644
+index f1c52e7..25fcd4b 100644
 --- i/crates/ui-egui/src/canvas.rs
 +++ w/crates/ui-egui/src/canvas.rs
-@@ -66,7 +66,7 @@ pub(crate) use links::follow_link;
- use links::{field_link, is_followable_link, is_generated_bookmark_link};
+@@ -68,7 +68,7 @@ pub(crate) use links::follow_link;
+ use links::{field_link, followable_link, is_generated_bookmark_link};
  pub use navigation::page_to_screen;
  use navigation::viewed_page;
 -pub(crate) use pages::{PageKeys, dark_page, page_doc, page_screen_scale, preview_sel, screen_render_options, thumbnail_render_options};
@@ -228,7 +228,7 @@ index 35d3e1b..92087cf 100644
  use reading::{reading_anchor_page, reading_page_start, web_layout_width};
  use story::dims_body;
 diff --git i/crates/ui-egui/src/canvas/pages.rs w/crates/ui-egui/src/canvas/pages.rs
-index 7d270b1..92e6243 100644
+index 51c8123..9c93362 100644
 --- i/crates/ui-egui/src/canvas/pages.rs
 +++ w/crates/ui-egui/src/canvas/pages.rs
 @@ -26,7 +26,7 @@ pub(super) fn view_key(app: &WordApp, dim_body: bool, hidden: Option<&Pos>) -> u
@@ -240,7 +240,7 @@ index 7d270b1..92e6243 100644
      (v.read_mode, v.read_page_color, app.session.prefs.paper_color).hash(&mut h);
      app.session.prefs.markup.hash(&mut h);
      dim_body.hash(&mut h);
-@@ -197,6 +197,7 @@ pub(super) fn page_render_options(app: &WordApp, dim_body: bool) -> wordcraft_re
+@@ -190,6 +190,7 @@ pub(super) fn page_render_options(app: &WordApp, dim_body: bool) -> wordcraft_re
      opts.display.revisions = app.session.prefs.markup.clone();
      opts.dark = dark_page(app);
      opts.dark_paper = wordcraft_render::DARK_PAPER;
@@ -248,7 +248,7 @@ index 7d270b1..92e6243 100644
      // A screen tint (View › Paper color) paints the page, unless the page is drawn dark.
      if !opts.dark {
          opts.paper = app.session.prefs.paper_color.color();
-@@ -306,6 +307,18 @@ pub(super) fn picture_pixels(page: egui::Rect, region: Option<egui::Rect>, ppp:
+@@ -299,6 +300,18 @@ pub(super) fn picture_pixels(page: egui::Rect, region: Option<egui::Rect>, ppp:
  /// Baselines sit on whole device pixels (hinting does that; unhinted text is moved there). These are fixed per
  /// platform: such rasters are cached without the system's text settings in their keys, so they must not follow
  /// them. Pages do ([`page_render_options`]).
@@ -268,7 +268,7 @@ index 7d270b1..92e6243 100644
      let mut opts = wordcraft_render::RenderOptions { baseline_snap: true, ..Default::default() };
      crate::screen_text::ScreenText::PLATFORM.apply(&mut opts);
 diff --git i/crates/ui-egui/src/lib.rs w/crates/ui-egui/src/lib.rs
-index 856fcab..a2ec496 100644
+index 3850691..dc3cd00 100644
 --- i/crates/ui-egui/src/lib.rs
 +++ w/crates/ui-egui/src/lib.rs
 @@ -53,6 +53,7 @@ pub(crate) mod language_packs;
@@ -277,13 +277,13 @@ index 856fcab..a2ec496 100644
  pub mod mini_toolbar;
 +pub mod omarchy_theme;
  pub mod objects;
+ mod open_with;
  pub mod options;
- /// The window identity of the channel this build runs as (stable or Nightly).
 diff --git i/crates/ui-egui/src/objects.rs w/crates/ui-egui/src/objects.rs
-index 7a5e200..e36eeb8 100644
+index f717a62..d143ab7 100644
 --- i/crates/ui-egui/src/objects.rs
 +++ w/crates/ui-egui/src/objects.rs
-@@ -1036,6 +1036,7 @@ fn preview(app: &WordApp, layout: &DocLayout, o: &ObjectHit, scale: f32, body: &
+@@ -1057,6 +1057,7 @@ fn preview(app: &WordApp, layout: &DocLayout, o: &ObjectHit, scale: f32, body: &
      let page = layout.pages.get(o.page)?;
      let mut opts = crate::canvas::screen_render_options();
      opts.dark = crate::canvas::dark_page(app);
@@ -292,7 +292,7 @@ index 7a5e200..e36eeb8 100644
      let b = preview_bounds(o);
      let max_side = app.ctx.as_ref().map_or(2048, |c| c.input(|i| i.max_texture_side));
 diff --git i/crates/ui-egui/src/prefs.rs w/crates/ui-egui/src/prefs.rs
-index 1a384a5..c3930b2 100644
+index 7779446..3f3c033 100644
 --- i/crates/ui-egui/src/prefs.rs
 +++ w/crates/ui-egui/src/prefs.rs
 @@ -110,6 +110,9 @@ pub struct Prefs {
@@ -305,7 +305,7 @@ index 1a384a5..c3930b2 100644
      /// File › Options › Advanced › Numerals: which digits numbers are shown with, kept between
      /// runs (#8812). The session owns it while running (see [`crate::WordApp::prefs`]). A saved
      /// value that is not a mode reads as the default.
-@@ -216,6 +219,7 @@ impl Default for Prefs {
+@@ -233,6 +236,7 @@ impl Default for Prefs {
              read_aloud_skip_citations: true,
              keytips_enabled: true,
              dark_page: false,
@@ -314,10 +314,10 @@ index 1a384a5..c3930b2 100644
              check_spelling: true,
              caret_animation: true,
 diff --git i/crates/ui-egui/src/previews.rs w/crates/ui-egui/src/previews.rs
-index 85f75de..bb09d19 100644
+index fe71640..8d50c2f 100644
 --- i/crates/ui-egui/src/previews.rs
 +++ w/crates/ui-egui/src/previews.rs
-@@ -423,6 +423,7 @@ pub(crate) fn snippet_blocks(base: &Document, blocks: Vec<Block>, options: Snipp
+@@ -461,6 +461,7 @@ pub(crate) fn snippet_blocks(base: &Document, blocks: Vec<Block>, options: Snipp
          opts.paper = p;
      }
      opts.dark = dark;
@@ -513,10 +513,10 @@ index ab42e2d..cc69513 100644
          s.spacing.item_spacing = egui::vec2(6.0, 4.0);
          s.spacing.button_padding = egui::vec2(8.0, 3.0);
 diff --git i/crates/ui-egui/src/window_ui.rs w/crates/ui-egui/src/window_ui.rs
-index 8cd1b7b..760bfd2 100644
+index e25d63d..ffc78bf 100644
 --- i/crates/ui-egui/src/window_ui.rs
 +++ w/crates/ui-egui/src/window_ui.rs
-@@ -273,6 +273,7 @@ impl WordApp {
+@@ -286,6 +286,7 @@ impl WordApp {
              read_aloud_skip_citations: _,
              keytips_enabled: _,
              dark_page: _,

@@ -52,7 +52,7 @@ Each app remembers its own switch. If you switch it off, it stays off for the ne
 | ![GridCraft print preview on white paper](screenshots/gridcraft-print-preview.png) | |
 | GridCraft print preview stays on white paper | |
 
-These screenshots were retaken with WordCraft 0.21.0 and GridCraft 0.20.0, the currently supported builds. The GridCraft print preview shot is from 0.19.1; the print path is unchanged between versions.
+These screenshots were retaken with WordCraft 0.21.0 and GridCraft 0.20.0. The GridCraft print preview shot is from 0.19.1; the print path is unchanged between versions.
 
 ## Requirements
 
@@ -62,7 +62,7 @@ These screenshots were retaken with WordCraft 0.21.0 and GridCraft 0.20.0, the c
 
 ### Supported versions
 
-Supported versions: **WordCraft 0.21.0 and 0.18.1**, **GridCraft 0.20.0 and 0.19.1**.
+Supported versions: **WordCraft 0.22.0, 0.21.0 and 0.18.1**, **GridCraft 0.20.0 and 0.19.1**.
 
 `reapply.sh` picks the patch for the installed version (`patches/<app>-<version>.patch`) and uses `patches/<app>.patch` for any other version.
 
@@ -110,7 +110,7 @@ Other commands:
 ## Repository layout
 
 - `common/omarchy_theme.rs`: Omarchy `colors.toml` parser, live watcher and contrast utilities, shared by both apps. No extra crate dependencies.
-- `patches/wordcraft-0.21.0.patch`, `patches/wordcraft-0.18.1.patch`, `patches/gridcraft-0.20.0.patch`, `patches/gridcraft-0.19.1.patch`: the changes applied to each supported upstream version.
+- `patches/wordcraft-0.22.0.patch`, `patches/wordcraft-0.21.0.patch`, `patches/wordcraft-0.18.1.patch`, `patches/gridcraft-0.20.0.patch`, `patches/gridcraft-0.19.1.patch`: the changes applied to each supported upstream version.
 - `patches/wordcraft.patch`, `patches/gridcraft.patch`: fallback patches, the same as the latest supported versions, used for other versions.
 - `reapply.sh`, `status.sh`, `restore.sh`, `scripts/desktop_helper.py`: setup, status and restore scripts.
 - `scripts/verify_screenshots.py`: optional visual check. It opens both apps, switches the Omarchy theme to test live switching, saves screenshots in `screenshots/`, and restores the original theme. It overwrites screenshots in that folder.

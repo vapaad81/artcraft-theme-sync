@@ -110,7 +110,8 @@ To return launchers to the original AppImages:
 `reapply.sh` uses `patches/<app>-<version>.patch` when it exists and falls back to `patches/<app>.patch`:
 
 - `patches/wordcraft-0.18.1.patch`: WordCraft 0.18.1 (theme code in `theme.rs`, settings in `~/.config/wordcraft/ui.json`).
-- `patches/wordcraft-0.21.0.patch`: WordCraft 0.21.0 (theme code also in `theme/legacy.rs`; settings, including `themedPage`, in `~/.config/wordcraft/config.toml`; **Switch Modes** is shown directly in the View tab's **Dark Mode** group). The same patch is stored as `patches/wordcraft.patch`.
+- `patches/wordcraft-0.21.0.patch`: WordCraft 0.21.0 (theme code also in `theme/legacy.rs`; settings, including `themedPage`, in `~/.config/wordcraft/config.toml`; **Switch Modes** is shown directly in the View tab's **Dark Mode** group).
+- `patches/wordcraft-0.22.0.patch`: WordCraft 0.22.0 (updated context for `root_env`, canvas imports, and the module list). The same patch is stored as `patches/wordcraft.patch`.
 - `patches/gridcraft-0.19.1.patch`: GridCraft 0.19.1.
 - `patches/gridcraft-0.20.0.patch`: GridCraft 0.20.0 (small context changes in `app.rs`, `lib.rs` and `theme.rs`). The same patch is stored as `patches/gridcraft.patch`.
 
